@@ -1,5 +1,25 @@
 # AI CNC Studio
 
+## Live demo
+
+**[Open live demo (sample projects)](https://muse.ai/s/ai-cnc-studio-lxl6xm506xjoxtxf/GCprm8tBbjOGn0Px7yqLILfUUjIqnf9yBqCqE-mGUWY)**
+
+Sample projects demo with 8 CAD projects, drawing, toolpath and G-code views. Creating new projects / new G-code generation runs with the local backend.
+
+## What it is
+
+AI CNC Studio is a CAD/CAM workstation that takes a part design toward manufacturing in one place: 3D CAD model, technical drawing, toolpath generation and validated G-code.
+
+## Problem it solves
+
+Manual CNC G-code programming is slow and error-prone. AI CNC Studio generates machine instructions from part inputs, reducing programming time and errors, with collision/travel-limit checks and qualified machinist review before cutting.
+
+## Tools used
+
+- Frontend: React, TypeScript, Tailwind CSS, Three.js
+- Backend: Python FastAPI with CadQuery / Open CASCADE
+- Output: G-code (NC) generation and backplotting
+
 **From Design to Manufacturing. Powered by AI.**
 
 AI CNC Studio is a production-oriented CAD/CAM manufacturing workstation combining Open CASCADE B-Rep solid modeling, computational Shapely CAM toolpath generation, real-time Three.js 3D CAD & machining simulation, Monaco G-code postprocessing, and server-side Google Gemini multimodal drawing analysis.
