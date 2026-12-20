@@ -1,0 +1,25 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+backend/data/
+*.key
+
+# Python
+.venv/
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node / Frontend
+node_modules/
+**/node_modules/
+dist/
+build/
+*.tsbuildinfo
+
+# Archives & Temp
+*.zip
+backend.zip
+h -u origin main
