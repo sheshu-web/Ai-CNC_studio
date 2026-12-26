@@ -140,3 +140,41 @@ def test_ai_analysis_feeds_and_project_lifecycle() -> None:
     assert client.delete(f"/api/projects/{dup_id}").status_code == 200
     assert client.delete(f"/api/projects/{pid}").status_code == 200
 
+
+
+def test_sample_short_alias_resolves_and_mutations_persist() -> None:
+    """Regression: list shows samples; short alias sample-01 must not 404.
+
+    Canonical sample IDs are descriptive (sample-01-2d-plate). Direct
+    operations addressed to the short alias must resolve to the same
+    seeded project, and CAM/G-code mutations must persist on that row
+    without creating a duplicate alias project.
+    """
+    listed = client.get("/api/projects").json()
+    ids = [p["id"] for p in listed]
+    assert "sample-01-2d-plate" in ids
+    assert len(ids) == len(set(ids))
+
+    got = client.get("/api/projects/sample-01")
+    assert got.status_code == 200
+    assert got.json()["id"] == "sample-01-2d-plate"
+
+    assert client.get("/api/projects/sample-01/drawing").status_code == 200
+    # cad-mesh may honestly report engine_unavailable without CadQuery,
+    # but the project itself must be found (never 404).
+    assert client.get("/api/projects/sample-01/cad-mesh").status_code == 200
+
+    cam = client.post("/api/projects/sample-01/cam/generate")
+    assert cam.status_code == 200
+    assert cam.json()["id"] == "sample-01-2d-plate"
+    assert len(cam.json()["toolpath_result"]["segments"]) > 0
+
+    gcode = client.post("/api/projects/sample-01/gcode/postprocess", json={})
+    assert gcode.status_code == 200
+    assert gcode.json()["id"] == "sample-01-2d-plate"
+    assert len(gcode.json()["gcode_versions"]) >= 1
+
+    after = [p["id"] for p in client.get("/api/projects").json()]
+    assert "sample-01" not in after
+    assert after.count("sample-01-2d-plate") == 1
+    assert len(after) == len(set(after))
