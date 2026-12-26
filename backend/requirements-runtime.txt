@@ -1,0 +1,15 @@
+# Production runtime dependencies (Docker/Render).
+# Same as requirements.txt minus test-only pytest/httpx.
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.9.0
+python-multipart>=0.0.12
+google-genai>=1.0.0
+ezdxf>=1.3.0
+trimesh>=4.5.0
+shapely>=2.0.6
+numpy>=1.26.4
+reportlab>=4.2.0
+pillow>=10.4.0
+cadquery>=2.4.0,<3.0.0
+pypdf>=5.0.0
