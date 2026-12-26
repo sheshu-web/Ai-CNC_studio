@@ -1,0 +1,21 @@
+# Render Blueprint — AI CNC Studio (free tier, single Docker web service).
+# Frontend + FastAPI backend are served same-origin by one container.
+services:
+  - type: web
+    name: ai-cnc-studio
+    runtime: docker
+    plan: free
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      # Optional: enables live Gemini analysis. Without it, the built-in
+      # deterministic geometry inspector is used. Set the value in Render.
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: FRONTEND_DIST
+        value: /app/frontend/dist
+      - key: CNC_DATA_DIR
+        value: /app/backend/data

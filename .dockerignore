@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.*
+**/node_modules
+frontend/dist
+frontend/dist-single
+frontend/*.tsbuildinfo
+ai-cnc-studio-live-demo.html
+backend/data
+backend/.venv
+.venv
+**/__pycache__
+*.pyc
+.pytest_cache
+*.zip
