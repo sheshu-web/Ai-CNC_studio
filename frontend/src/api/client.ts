@@ -10,26 +10,70 @@ import type {
 } from "../types/cnc";
 
 const API_BASE = "/api";
+// Demo fallback ONLY: the real same-origin FastAPI backend (/api) is always
+// tried first, on localhost and when hosted (e.g. Render). Bundled sample
+// data is served only if the backend fetch fails or returns invalid data,
+// so a static-only demo still loads. Write/generation actions never fake
+// success: they surface an honest backend-unavailable error.
+import demoData from "./demo-data.json";
+function demoFallback(path: string): unknown | undefined {
+  const d = demoData as any;
+  if (path === "/projects") return d.projects;
+  if (path === "/catalog/materials-machines") return d.catalog;
+  if (path === "/health") return d.health ?? { status: "demo", engines: {} };
+  if (path === "/settings") return d.settings;
+  let m = /^\/projects\/([^/]+)\/cad-mesh$/.exec(path);
+  if (m) return d.cad_mesh?.[m[1]];
+  m = /^\/projects\/([^/]+)\/drawing$/.exec(path);
+  if (m) return d.drawing?.[m[1]];
+  m = /^\/projects\/([^/]+)$/.exec(path);
+  if (m) return d.projects.find((x: any) => x.id === m[1]);
+  return undefined;
+}
+
+function looksValid(path: string, data: any): boolean {
+  if (path === "/projects") return Array.isArray(data);
+  if (path === "/catalog/materials-machines")
+    return !!data && typeof data === "object" && "materials" in data;
+  if (/\/cad-mesh$/.test(path)) return !!data && typeof data === "object" && "status" in data;
+  if (/\/drawing$/.test(path)) return !!data && typeof data === "object" && "bounds" in data;
+  return data !== null && typeof data === "object";
+}
+
+const BACKEND_UNAVAILABLE =
+  "Backend unavailable: this action needs the AI CNC Studio server (hosted backend or local uvicorn on port 8000). Nothing was saved or generated.";
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-    ...init,
-  });
-  if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
-    try {
-      const err = await res.json();
-      msg = err.detail || err.message || msg;
-    } catch {
-      msg = await res.text().catch(() => msg);
-    }
-    throw new Error(msg);
+  const isGet = !init?.method || init.method === "GET";
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+      ...init,
+    });
+  } catch {
+    const fb = demoFallback(path);
+    if (fb !== undefined && isGet) return fb as T;
+    throw new Error(BACKEND_UNAVAILABLE);
   }
-  return res.json() as Promise<T>;
+  const text = await res.text().catch(() => "");
+  let data: any = undefined;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = undefined; // e.g. SPA index.html returned for /api/* by a static-only host
+  }
+  if (!res.ok || data === undefined || (isGet && !looksValid(path, data))) {
+    const fb = demoFallback(path);
+    if (fb !== undefined && isGet) return fb as T;
+    if (!res.ok && data !== undefined)
+      throw new Error(data?.detail || data?.message || `HTTP ${res.status}`);
+    throw new Error(BACKEND_UNAVAILABLE);
+  }
+  return data as T;
 }
 
 export const api = {
