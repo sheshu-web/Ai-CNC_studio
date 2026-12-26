@@ -298,7 +298,7 @@ async def api_upload_reference(
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail=f"Unsupported file extension '{ext}'. Allowed: {sorted(ALLOWED_EXTENSIONS)}")
 
-    proj_dir = UPLOADS_DIR / project_id
+    proj_dir = UPLOADS_DIR / proj.id  # canonical ID (resolves sample aliases)
     proj_dir.mkdir(parents=True, exist_ok=True)
     ref_id = f"ref-{uuid.uuid4().hex[:8]}"
     dest = proj_dir / f"{ref_id}{ext}"
