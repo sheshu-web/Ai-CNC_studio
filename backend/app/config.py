@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = Path(os.environ.get("CNC_DATA_DIR") or (BASE_DIR / "data"))
 PROJECTS_DIR = DATA_DIR / "projects"
 UPLOADS_DIR = DATA_DIR / "uploads"
 SETTINGS_FILE = DATA_DIR / "server_settings.json"
@@ -85,35 +85,34 @@ def get_gemini_api_key() -> str | None:
     return None
 
 
-def _ensure_cadquery_importable() -> None:
-    """Ensure CadQuery loads on Windows even if the optional nlopt sketch-solver DLL is missing."""
-    import sys
-    import types
-
-    try:
-        import nlopt  # noqa: F401
-    except Exception:
-        if "nlopt" not in sys.modules:
-            sys.modules["nlopt"] = types.ModuleType("nlopt")
-
-
 def get_engine_status() -> dict[str, Any]:
-    """Probe installed CAD/CAM/AI libraries honestly."""
-    _ensure_cadquery_importable()
+    """Probe installed CAD/CAM/AI libraries honestly.
 
-    def _has(mod: str) -> tuple[bool, str | None]:
+    Deliberately uses importlib.util.find_spec + package metadata instead of
+    importing the libraries: importing CadQuery/Open CASCADE (or trimesh /
+    google-genai) on every /api/health call is slow and can OOM small
+    free-tier instances (512 MB). Heavy engines load lazily on first use.
+    """
+    import importlib.metadata
+    import importlib.util
+
+    def _has(mod: str, dist: str) -> tuple[bool, str | None]:
         try:
-            m = __import__(mod)
-            return True, getattr(m, "__version__", "installed")
+            if importlib.util.find_spec(mod) is None:
+                return False, f"{dist} not installed"
         except Exception as exc:
             return False, str(exc)
+        try:
+            return True, importlib.metadata.version(dist)
+        except Exception:
+            return True, "installed"
 
-    cq_ok, cq_info = _has("cadquery")
-    tm_ok, tm_info = _has("trimesh")
-    sh_ok, sh_info = _has("shapely")
-    dxf_ok, dxf_info = _has("ezdxf")
-    rl_ok, rl_info = _has("reportlab")
-    genai_ok, genai_info = _has("google.genai")
+    cq_ok, cq_info = _has("cadquery", "cadquery")
+    tm_ok, tm_info = _has("trimesh", "trimesh")
+    sh_ok, sh_info = _has("shapely", "shapely")
+    dxf_ok, dxf_info = _has("ezdxf", "ezdxf")
+    rl_ok, rl_info = _has("reportlab", "reportlab")
+    genai_ok, genai_info = _has("google.genai", "google-genai")
     api_key_set = get_gemini_api_key() is not None
 
     return {
@@ -121,7 +120,7 @@ def get_engine_status() -> dict[str, Any]:
             "name": "Open CASCADE (CadQuery)",
             "available": cq_ok,
             "version": cq_info if cq_ok else None,
-            "detail": "Real B-Rep solid modeling & STEP/STL export" if cq_ok else cq_info,
+            "detail": "Real B-Rep solid modeling & STEP/STL export (loads on first CAD use)" if cq_ok else cq_info,
         },
         "mesh_engine": {
             "name": "Trimesh",

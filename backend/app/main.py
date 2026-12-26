@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import mimetypes
+import os
 from pathlib import Path
 from typing import Any
 import uuid
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app.config import (
@@ -584,3 +586,45 @@ def api_export_file(project_id: str, fmt: str):
         return Response(content=gv.code.encode("utf-8"), media_type="text/plain", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
     raise HTTPException(status_code=400, detail=f"Unsupported export format: {fmt}")
+
+
+# ---------------------------------------------------------------------------
+# Production frontend serving (single-service hosting, e.g. Render).
+# When a built frontend dist is present, serve it same-origin so /api and
+# the UI share one origin. API routes above always win; unknown /api paths
+# return JSON 404, everything else falls back to index.html (SPA).
+# ---------------------------------------------------------------------------
+def _find_frontend_dist() -> Path | None:
+    candidates: list[Path] = []
+    env_dir = os.environ.get("FRONTEND_DIST")
+    if env_dir:
+        candidates.append(Path(env_dir))
+    here = Path(__file__).resolve()
+    candidates += [
+        Path("/app/frontend/dist"),                 # Docker image layout
+        here.parents[2] / "frontend" / "dist",      # repo layout: backend/app -> repo/frontend/dist
+        Path.cwd() / "frontend" / "dist",
+        Path.cwd() / "dist",
+    ]
+    for cand in candidates:
+        if (cand / "index.html").is_file():
+            return cand
+    return None
+
+
+FRONTEND_DIST = _find_frontend_dist()
+
+if FRONTEND_DIST is not None:
+    _assets_dir = FRONTEND_DIST / "assets"
+    if _assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_frontend(full_path: str):
+        if full_path == "api" or full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+        if full_path:
+            candidate = (FRONTEND_DIST / full_path).resolve()
+            if candidate.is_file() and FRONTEND_DIST.resolve() in candidate.parents:
+                return FileResponse(candidate)
+        return FileResponse(FRONTEND_DIST / "index.html")
