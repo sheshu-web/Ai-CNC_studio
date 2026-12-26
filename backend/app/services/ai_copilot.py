@@ -10,22 +10,64 @@ from typing import Any
 from app.config import get_gemini_api_key, load_server_settings
 from app.models.schemas import AIAnalysisResult, ExtractedDimensionItem, Project
 
-try:
-    from google import genai
-    from google.genai import types
-    HAS_GENAI = True
-except Exception:
-    HAS_GENAI = False
+# Heavy optional libraries load lazily on first use so the API starts
+# within small free-tier memory limits; nothing is removed.
+import importlib.util
 
-try:
-    import ezdxf
-except Exception:
-    ezdxf = None
 
-try:
-    import trimesh
-except Exception:
-    trimesh = None
+def _spec_available(mod: str) -> bool:
+    try:
+        return importlib.util.find_spec(mod) is not None
+    except Exception:
+        return False
+
+
+HAS_GENAI = _spec_available("google.genai")
+genai = None
+types = None
+ezdxf = None
+trimesh = None
+
+
+def _load_genai() -> bool:
+    global genai, types, HAS_GENAI
+    if genai is not None:
+        return True
+    if not HAS_GENAI:
+        return False
+    try:
+        from google import genai as _genai
+        from google.genai import types as _types
+
+        genai, types = _genai, _types
+        return True
+    except Exception:
+        HAS_GENAI = False
+        return False
+
+
+def _load_ezdxf():
+    global ezdxf
+    if ezdxf is None and _spec_available("ezdxf"):
+        try:
+            import ezdxf as _ezdxf
+
+            ezdxf = _ezdxf
+        except Exception:
+            ezdxf = None
+    return ezdxf
+
+
+def _load_trimesh():
+    global trimesh
+    if trimesh is None and _spec_available("trimesh"):
+        try:
+            import trimesh as _trimesh
+
+            trimesh = _trimesh
+        except Exception:
+            trimesh = None
+    return trimesh
 
 
 def _inspect_uploaded_files_deterministically(project: Project) -> dict[str, Any]:
@@ -42,7 +84,7 @@ def _inspect_uploaded_files_deterministically(project: Project) -> dict[str, Any
         if not p.exists():
             continue
 
-        if ext == ".dxf" and ezdxf is not None:
+        if ext == ".dxf" and _load_ezdxf() is not None:
             try:
                 doc = ezdxf.readfile(str(p))
                 msp = doc.modelspace()
@@ -65,7 +107,7 @@ def _inspect_uploaded_files_deterministically(project: Project) -> dict[str, Any
             except Exception as exc:
                 detected.append(f"DXF parse notice ({ref.filename}): {exc}")
 
-        elif ext in (".stl", ".obj") and trimesh is not None:
+        elif ext in (".stl", ".obj") and _load_trimesh() is not None:
             try:
                 tm = trimesh.load(str(p), force="mesh")
                 extents = tm.extents
@@ -157,7 +199,7 @@ def run_ai_engineering_analysis(project: Project, prompt_note: str = "") -> AIAn
     settings = load_server_settings()
     model_name = settings.get("gemini_model", "gemini-3.5-flash-lite")
 
-    if not (HAS_GENAI and api_key):
+    if not (api_key and _load_genai()):
         return AIAnalysisResult(
             engine_mode="geometric_inspector",
             model_used="deterministic-cad-inspector",

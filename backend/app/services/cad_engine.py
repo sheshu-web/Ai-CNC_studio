@@ -11,34 +11,87 @@ import numpy as np
 from app.models.schemas import Project, ProjectDimensions
 from app.services.materials_machines import MATERIALS_DB
 
+import importlib.util
 import sys
 import types
 
-try:
-    import nlopt  # noqa: F401
-except Exception:
-    if "nlopt" not in sys.modules:
-        sys.modules["nlopt"] = types.ModuleType("nlopt")
 
-try:
-    import cadquery as cq
-    from OCP.BRepMesh import BRepMesh_IncrementalMesh
-    from OCP.TopExp import TopExp_Explorer
-    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
-    from OCP.TopoDS import TopoDS
-    from OCP.BRep import BRep_Tool
-    from OCP.TopLoc import TopLoc_Location
-    from OCP.BRepAdaptor import BRepAdaptor_Curve
-    from OCP.GCPnts import GCPnts_UniformDeflection
-    HAS_CADQUERY = True
-except Exception:
-    HAS_CADQUERY = False
+def _spec_available(mod: str) -> bool:
+    try:
+        return importlib.util.find_spec(mod) is not None
+    except Exception:
+        return False
 
-try:
-    import trimesh
-    HAS_TRIMESH = True
-except Exception:
-    HAS_TRIMESH = False
+
+# CadQuery/Open CASCADE is heavy (hundreds of MB RSS once imported), so it is
+# NOT imported at module load: the API must start and pass health checks on
+# small free-tier instances (512 MB). It loads lazily on first CAD use;
+# no CAD feature is removed.
+HAS_CADQUERY = _spec_available("cadquery")
+HAS_TRIMESH = _spec_available("trimesh")
+
+cq = None  # populated by _load_cadquery()
+trimesh = None  # populated by _load_trimesh()
+_CADQUERY_LOAD_ERROR: str | None = None
+
+
+def _load_cadquery() -> bool:
+    """Import CadQuery + OCP once, on first CAD use. Returns success."""
+    global cq, HAS_CADQUERY, _CADQUERY_LOAD_ERROR
+    global BRepMesh_IncrementalMesh, TopExp_Explorer, TopAbs_EDGE, TopAbs_FACE
+    global TopoDS, BRep_Tool, TopLoc_Location, BRepAdaptor_Curve
+    global GCPnts_UniformDeflection
+    if cq is not None:
+        return True
+    if not HAS_CADQUERY:
+        return False
+    try:
+        try:
+            import nlopt  # noqa: F401
+        except Exception:
+            # Windows: optional nlopt sketch-solver DLL may be missing.
+            if "nlopt" not in sys.modules:
+                sys.modules["nlopt"] = types.ModuleType("nlopt")
+        import cadquery as _cq
+        from OCP.BRepMesh import BRepMesh_IncrementalMesh as _BRepMesh
+        from OCP.TopExp import TopExp_Explorer as _TopExp
+        from OCP.TopAbs import TopAbs_EDGE as _EDGE, TopAbs_FACE as _FACE
+        from OCP.TopoDS import TopoDS as _TopoDS
+        from OCP.BRep import BRep_Tool as _BRepTool
+        from OCP.TopLoc import TopLoc_Location as _TopLoc
+        from OCP.BRepAdaptor import BRepAdaptor_Curve as _BRepAdaptor
+        from OCP.GCPnts import GCPnts_UniformDeflection as _GCPnts
+
+        cq = _cq
+        BRepMesh_IncrementalMesh = _BRepMesh
+        TopExp_Explorer = _TopExp
+        TopAbs_EDGE, TopAbs_FACE = _EDGE, _FACE
+        TopoDS = _TopoDS
+        BRep_Tool = _BRepTool
+        TopLoc_Location = _TopLoc
+        BRepAdaptor_Curve = _BRepAdaptor
+        GCPnts_UniformDeflection = _GCPnts
+        return True
+    except Exception as exc:  # import failure / OOM guard: report honestly
+        HAS_CADQUERY = False
+        _CADQUERY_LOAD_ERROR = str(exc)
+        return False
+
+
+def _load_trimesh() -> bool:
+    global trimesh, HAS_TRIMESH
+    if trimesh is not None:
+        return True
+    if not HAS_TRIMESH:
+        return False
+    try:
+        import trimesh as _trimesh
+
+        trimesh = _trimesh
+        return True
+    except Exception:
+        HAS_TRIMESH = False
+        return False
 
 
 def _tessellate_cq_shape(shape: Any, linear_deflection: float = 0.25) -> dict[str, Any]:
@@ -570,13 +623,13 @@ def _load_uploaded_cad(project: Project) -> tuple[dict[str, Any] | None, Any | N
         return None, None, []
 
     ext = ref.extension.lower()
-    if ext in (".step", ".stp") and HAS_CADQUERY:
+    if ext in (".step", ".stp") and _load_cadquery():
         shape = cq.importers.importStep(str(path))
         mesh_data = _tessellate_cq_shape(shape)
         features = [{"id": "feat_imported_step", "name": f"Imported STEP Solid ({ref.filename})", "type": "brep_import"}]
         return mesh_data, shape, features
 
-    if ext in (".stl", ".obj") and HAS_TRIMESH:
+    if ext in (".stl", ".obj") and _load_trimesh():
         tm = trimesh.load(str(path), force="mesh")
         verts = tm.vertices.astype(np.float64)
         norms = tm.vertex_normals.astype(np.float64)
@@ -632,10 +685,13 @@ def build_project_cad_shape(project: Project) -> tuple[Any | None, dict[str, Any
             mesh_data["status"] = "valid"
             return cq_shape, mesh_data
 
-    if not HAS_CADQUERY:
+    if not _load_cadquery():
         return None, {
             "status": "engine_unavailable",
-            "message": "Open CASCADE (CadQuery) is not installed on the server.",
+            "message": (
+                "Open CASCADE (CadQuery) could not be loaded on the server"
+                + (f": {_CADQUERY_LOAD_ERROR}" if _CADQUERY_LOAD_ERROR else " (not installed).")
+            ),
             "feature_tree": [],
         }
 
